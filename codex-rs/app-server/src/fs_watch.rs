@@ -1,3 +1,4 @@
+use crate::error_code::internal_error;
 use crate::error_code::invalid_request;
 use crate::outgoing_message::ConnectionId;
 use crate::outgoing_message::OutgoingMessageSender;
@@ -90,6 +91,14 @@ impl FsWatchManager {
             path: params.path.to_path_buf(),
             recursive: false,
         }]);
+        // A successful reply tells clients they can stop polling. The core
+        // watcher is best-effort (including its unavailable/noop fallback),
+        // so retain polling unless an OS watch was actually installed.
+        if !registration.registration_succeeded() {
+            return Err(internal_error(
+                "Filesystem watch registration is unavailable",
+            ));
+        }
         let (terminate_tx, terminate_rx) = oneshot::channel();
 
         match self.state.lock().await.entries.entry(watch_key) {
@@ -191,6 +200,14 @@ mod tests {
     }
 
     fn manager_with_noop_watcher() -> FsWatchManager {
+        manager_with_watcher(FileWatcher::noop())
+    }
+
+    fn manager_with_live_watcher() -> FsWatchManager {
+        manager_with_watcher(FileWatcher::new().expect("live fixture watcher"))
+    }
+
+    fn manager_with_watcher(watcher: FileWatcher) -> FsWatchManager {
         const OUTGOING_BUFFER: usize = 1;
         let (tx, _rx) = mpsc::channel(OUTGOING_BUFFER);
         FsWatchManager::new_with_file_watcher(
@@ -198,7 +215,7 @@ mod tests {
                 tx,
                 codex_analytics::AnalyticsEventsClient::disabled(),
             )),
-            Arc::new(FileWatcher::noop()),
+            Arc::new(watcher),
         )
     }
 
@@ -229,7 +246,7 @@ mod tests {
         let head_path = temp_dir.path().join("HEAD");
         std::fs::write(&head_path, "ref: refs/heads/main\n").expect("write HEAD");
 
-        let manager = manager_with_noop_watcher();
+        let manager = manager_with_live_watcher();
         let path = absolute_path(head_path);
         let watch_id = "watch-head".to_string();
         let response = manager
@@ -261,7 +278,7 @@ mod tests {
         let head_path = temp_dir.path().join("HEAD");
         std::fs::write(&head_path, "ref: refs/heads/main\n").expect("write HEAD");
 
-        let manager = manager_with_noop_watcher();
+        let manager = manager_with_live_watcher();
         manager
             .watch(
                 ConnectionId(1),
@@ -308,7 +325,7 @@ mod tests {
         std::fs::write(&head_path, "ref: refs/heads/main\n").expect("write HEAD");
         std::fs::write(&fetch_head_path, "old-fetch\n").expect("write FETCH_HEAD");
 
-        let manager = manager_with_noop_watcher();
+        let manager = manager_with_live_watcher();
         manager
             .watch(
                 ConnectionId(1),
@@ -345,7 +362,7 @@ mod tests {
         std::fs::write(&fetch_head_path, "old-fetch\n").expect("write FETCH_HEAD");
         std::fs::write(&packed_refs_path, "refs\n").expect("write packed-refs");
 
-        let manager = manager_with_noop_watcher();
+        let manager = manager_with_live_watcher();
         let response = manager
             .watch(
                 ConnectionId(1),
