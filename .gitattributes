@@ -3,3 +3,6 @@ codex-rs/hooks/schema/generated/** linguist-generated
 codex-rs/skills/src/assets/samples/create-statusline/references/statusline.d.ts linguist-generated
 third_party/voice/sources.json text eol=lf
 patches/v8_array_sort_elements_kind.patch text eol=lf
+# Preserve these checksum-verified upstream archive files byte for byte.
+third_party/x25519-dalek/LICENSE whitespace=-blank-at-eol
+third_party/x25519-dalek/CHANGELOG.md whitespace=-blank-at-eol,-blank-at-eof
