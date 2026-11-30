@@ -32,7 +32,7 @@ runs:
     - name: Enable unprivileged user namespaces (Linux)
       if: runner.os == 'Linux'
       shell: bash
-      run: bash .github/scripts/setup_linux_userns.sh
+      run: bash "$GITHUB_WORKSPACE/.github/scripts/setup_linux_userns.sh"
 
     - name: Configure CI build paths
       id: configure_ci_build_paths

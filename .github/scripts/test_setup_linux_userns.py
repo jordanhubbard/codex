@@ -1,6 +1,7 @@
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -97,6 +98,25 @@ fi
             self.calls(),
             [["-w", "kernel.unprivileged_userns_clone=1"], ["-n", KEY], ["-w", KEY + "=0"]],
         )
+
+    def test_composite_step_finds_helper_outside_repository_working_directory(self):
+        action = HELPER.parents[1] / "actions" / "setup-ci" / "action.yml"
+        step = action.read_text().split(
+            "- name: Enable unprivileged user namespaces (Linux)", 1
+        )[1].split("\n    - ", 1)[0]
+        command = re.search(r"(?m)^\s+run:\s+(.+)$", step)
+        self.assertIsNotNone(command)
+        env = dict(self.env, GITHUB_WORKSPACE=str(HELPER.parents[2].resolve()))
+        result = subprocess.run(
+            ["bash", "-c", command.group(1)],
+            cwd=self.directory.name,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(self.state.read_text()), {"clone": 1, "apparmor": 0})
 
     def test_absent_key_preserves_kernel_without_optional_setting(self):
         self.env["FIXTURE_KEY_PRESENT"] = "0"
