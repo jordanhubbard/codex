@@ -5590,10 +5590,15 @@ async fn explicit_recovery_dispatches_the_committed_handoff_on_its_receiving_tur
             .await;
             assert_eq!(observed_at_ms, Some(realtime_history_store::FRAME_FLOOR_MS));
             resumed.submit(Op::RealtimeConversationClose).await?;
-            wait_for_event(&resumed, |msg| {
+            let closed = wait_for_event(&resumed, |msg| {
                 matches!(msg, EventMsg::RealtimeConversationClosed(_))
             })
             .await;
+            assert!(
+                matches!(closed, EventMsg::RealtimeConversationClosed(closed)
+                    if closed.reason.as_deref() == Some("requested")),
+                "the voice fixture must witness the explicit durable close, not a transport EOF",
+            );
         }
         assert_eq!(hosted_store.reads(), (1, 1));
     }
