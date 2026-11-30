@@ -1110,17 +1110,37 @@ fn append_read_only_subpath_args(
     allowed_write_paths: &[PathBuf],
     daemon_directories: &BTreeSet<PathBuf>,
 ) -> Result<()> {
-    if let Some(metadata) = transient_empty_metadata_path(subpath)
+    let metadata = protected_metadata_path_snapshot(subpath);
+    append_read_only_subpath_args_with_snapshot(
+        bwrap_args,
+        subpath,
+        allowed_write_paths,
+        daemon_directories,
+        metadata,
+    )
+}
+
+fn append_read_only_subpath_args_with_snapshot(
+    bwrap_args: &mut BwrapArgs,
+    subpath: &Path,
+    allowed_write_paths: &[PathBuf],
+    daemon_directories: &BTreeSet<PathBuf>,
+    metadata: Option<ProtectedMetadataPathSnapshot>,
+) -> Result<()> {
+    if let Some(metadata) = metadata
         && is_within_allowed_write_paths(subpath, allowed_write_paths)
     {
-        // Another concurrent bwrap setup can leave an empty mount target at
-        // a missing metadata path. Treat it like the missing case instead of
-        // binding that transient host path as the stable source.
+        // A concurrent setup can create or remove an empty metadata target
+        // after this snapshot. Preserve the missing/empty decision instead of
+        // re-probing it and selecting a transient host path as a bind source.
         match metadata {
-            EmptyProtectedMetadataPath::File(metadata) => {
+            ProtectedMetadataPathSnapshot::Missing => {
+                append_missing_read_only_subpath_args(bwrap_args, subpath)?;
+            }
+            ProtectedMetadataPathSnapshot::File(metadata) => {
                 append_existing_empty_file_bind_data_args(bwrap_args, subpath, &metadata)?;
             }
-            EmptyProtectedMetadataPath::Directory(metadata) => {
+            ProtectedMetadataPathSnapshot::Directory(metadata) => {
                 append_existing_empty_directory_args(bwrap_args, subpath, &metadata);
             }
         }
@@ -1306,33 +1326,45 @@ fn is_within_allowed_write_paths(path: &Path, allowed_write_paths: &[PathBuf]) -
         .any(|root| path.starts_with(root))
 }
 
-enum EmptyProtectedMetadataPath {
+enum ProtectedMetadataPathSnapshot {
+    Missing,
     File(Metadata),
     Directory(Metadata),
 }
 
-fn transient_empty_metadata_path(path: &Path) -> Option<EmptyProtectedMetadataPath> {
+fn protected_metadata_path_snapshot(path: &Path) -> Option<ProtectedMetadataPathSnapshot> {
     if !path.file_name().is_some_and(is_protected_metadata_name) {
         return None;
     }
 
-    let metadata = fs::symlink_metadata(path).ok()?;
+    let missing = || {
+        // Leave a missing ancestor to the existing first-missing-component
+        // handling; this snapshot only owns the protected leaf itself.
+        path.parent()
+            .is_some_and(Path::is_dir)
+            .then_some(ProtectedMetadataPathSnapshot::Missing)
+    };
+    let metadata = match fs::symlink_metadata(path) {
+        Ok(metadata) => metadata,
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return missing(),
+        Err(_) => return None,
+    };
     if metadata.file_type().is_file() && metadata.len() == 0 {
-        return Some(EmptyProtectedMetadataPath::File(metadata));
+        return Some(ProtectedMetadataPathSnapshot::File(metadata));
     }
 
-    if metadata.file_type().is_dir() && directory_is_empty(path) {
-        return Some(EmptyProtectedMetadataPath::Directory(metadata));
+    if metadata.file_type().is_dir() {
+        return match fs::read_dir(path) {
+            Ok(mut entries) => entries
+                .next()
+                .is_none()
+                .then_some(ProtectedMetadataPathSnapshot::Directory(metadata)),
+            Err(err) if err.kind() == io::ErrorKind::NotFound => missing(),
+            _ => None,
+        };
     }
 
     None
-}
-
-fn directory_is_empty(path: &Path) -> bool {
-    let Ok(mut entries) = fs::read_dir(path) else {
-        return false;
-    };
-    entries.next().is_none()
 }
 
 fn first_writable_symlink_component_in_path(
