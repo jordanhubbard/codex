@@ -3,13 +3,77 @@ use codex_protocol::ThreadId;
 use pretty_assertions::assert_eq;
 use std::fs::FileTimes;
 use std::fs::OpenOptions;
+use std::process::Command;
+use std::process::Stdio;
 use std::time::Duration;
+use std::time::Instant;
 use std::time::SystemTime;
 use tempfile::TempDir;
 
+// These tests construct punctuation deliberately. Ambient TMPDIR punctuation
+// must not add another encoded ancestor to those original fixture shapes.
+fn cur_fixture_root() -> TempDir {
+    #[cfg(unix)]
+    let parent = PathBuf::from("/tmp")
+        .canonicalize()
+        .expect("system temporary directory");
+    #[cfg(windows)]
+    let parent = PathBuf::from(std::env::var_os("SystemRoot").expect("Windows system directory"))
+        .join("Temp");
+    #[cfg(not(any(unix, windows)))]
+    let parent = std::env::temp_dir();
+
+    tempfile::Builder::new()
+        .prefix("codexcur")
+        .tempdir_in(parent)
+        .expect("private CUR fixture directory")
+}
+
+#[test]
+fn fixture_roots_ignore_punctuated_temporary_ancestors() {
+    // Only the child receives this environment; parallel cases retain theirs.
+    let ambient = TempDir::new().expect("ambient tempdir");
+    let punctuated = ambient.path().join("cur-parent-with-dashes");
+    fs::create_dir(&punctuated).expect("punctuated temporary ancestor");
+    let case = "detect::sessions::cur::tests::detects_cur_transcript_with_project_cwd";
+    let mut child = Command::new(std::env::current_exe().expect("current test executable"))
+        .args(["--exact", case, "--nocapture", "--color", "never"])
+        .env("TMPDIR", &punctuated)
+        .env("TMP", &punctuated)
+        .env("TEMP", &punctuated)
+        .env_remove("TEST_SHARD_INDEX")
+        .env_remove("TEST_TOTAL_SHARDS")
+        .env_remove("TEST_SHARD_STATUS_FILE")
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("fixture subprocess");
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while child
+        .try_wait()
+        .expect("fixture subprocess status")
+        .is_none()
+    {
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("fixture subprocess exceeded its 20-second control deadline");
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let output = child.wait_with_output().expect("fixture subprocess output");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(output.status.success(), "{output:?}");
+    assert!(stdout.contains(case), "{output:?}");
+    assert!(
+        stdout.contains("1 passed; 0 failed; 0 ignored"),
+        "{output:?}"
+    );
+}
+
 #[test]
 fn detects_cur_transcript_with_project_cwd() {
-    let root = TempDir::new().expect("tempdir");
+    let root = cur_fixture_root();
     let project_root = root.path().join("workspace with.dots_and-dashes");
     fs::create_dir_all(&project_root).expect("project root");
     let external_agent_home = root.path().join(".external");
@@ -36,7 +100,7 @@ fn detects_cur_transcript_with_project_cwd() {
 
 #[test]
 fn detects_projectless_cur_transcript_without_embedded_metadata() {
-    let root = TempDir::new().expect("tempdir");
+    let root = cur_fixture_root();
     let external_agent_home = root.path().join(".cursor");
     let transcript = write_transcript(
         &external_agent_home,
@@ -73,7 +137,7 @@ fn resolves_projectless_cur_cwd_from_relative_home() {
 
 #[test]
 fn detects_cur_transcript_with_embedded_unc_cwd() {
-    let root = TempDir::new().expect("tempdir");
+    let root = cur_fixture_root();
     let external_agent_home = root.path().join(".external");
     let encoded_project = "server-share-repo";
     let unc_cwd = PathBuf::from(r"\\server\share\repo");
@@ -123,7 +187,7 @@ fn detects_cur_transcript_with_embedded_unc_cwd() {
 
 #[test]
 fn skips_cur_subagent_transcripts() {
-    let root = TempDir::new().expect("tempdir");
+    let root = cur_fixture_root();
     let project_root = root.path().join("workspace");
     fs::create_dir_all(&project_root).expect("project root");
     let external_agent_home = root.path().join(".external");
@@ -163,7 +227,7 @@ fn skips_cur_subagent_transcripts() {
 
 #[test]
 fn rejects_ambiguous_encoded_project_cwd() {
-    let root = TempDir::new().expect("tempdir");
+    let root = cur_fixture_root();
     let nested_project = root.path().join("workspace").join("nested");
     let hyphenated_project = root.path().join("workspace-nested");
     fs::create_dir_all(&nested_project).expect("nested project");
@@ -191,7 +255,7 @@ fn resolves_cur_project_names_with_common_separators() {
         ("my-awesome-project", "my-awesome-project"),
         ("my-awesome-cool-project", "my-awesome-cool-project"),
     ] {
-        let root = TempDir::new().expect("tempdir");
+        let root = cur_fixture_root();
         let project = root.path().join(project_name);
         fs::create_dir_all(&project).expect("project root");
         let encoded = format!("{}-{encoded_name}", encode_project_path(root.path()));
@@ -202,7 +266,7 @@ fn resolves_cur_project_names_with_common_separators() {
 
 #[test]
 fn rejects_ambiguous_cur_project_without_a_direct_match() {
-    let root = TempDir::new().expect("tempdir");
+    let root = cur_fixture_root();
     for project_name in ["my-project", "my project", "my+project"] {
         fs::create_dir_all(root.path().join(project_name)).expect("project root");
     }
@@ -213,7 +277,7 @@ fn rejects_ambiguous_cur_project_without_a_direct_match() {
 
 #[test]
 fn rejects_ambiguous_cur_project_with_punctuated_ancestor() {
-    let root = TempDir::new().expect("tempdir");
+    let root = cur_fixture_root();
     let punctuated_ancestor = root.path().join("a-b").join("c");
     let punctuated_leaf = root.path().join("a").join("b-c");
     fs::create_dir_all(&punctuated_ancestor).expect("punctuated ancestor project");
@@ -230,7 +294,7 @@ fn rejects_ambiguous_cur_project_with_multiple_punctuated_ancestors() {
         (&["a-b", "c-d", "e"][..], &["a", "b", "c", "d-e"][..]),
         (&["a-b", "c-d"][..], &["a", "b", "c", "d"][..]),
     ] {
-        let root = TempDir::new().expect("tempdir");
+        let root = cur_fixture_root();
         let first = first
             .iter()
             .fold(root.path().to_path_buf(), |path, component| {
@@ -265,7 +329,7 @@ fn parses_windows_cursor_fixture_project_directory() {
 
 #[test]
 fn ignores_cur_sessions_older_than_import_window() {
-    let root = TempDir::new().expect("tempdir");
+    let root = cur_fixture_root();
     let project_root = root.path().join("workspace");
     fs::create_dir_all(&project_root).expect("project root");
     let external_agent_home = root.path().join(".external");
@@ -289,7 +353,7 @@ fn ignores_cur_sessions_older_than_import_window() {
 
 #[test]
 fn detects_cur_sessions_in_batches_and_redetects_modified_imports() {
-    let root = TempDir::new().expect("tempdir");
+    let root = cur_fixture_root();
     let project_root = root.path().join("workspace");
     fs::create_dir_all(&project_root).expect("project root");
     let external_agent_home = root.path().join(".external");
