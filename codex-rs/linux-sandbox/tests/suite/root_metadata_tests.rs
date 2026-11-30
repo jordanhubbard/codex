@@ -82,6 +82,10 @@ async fn root_metadata_symlinks_cannot_reopen_approved_denials() {
         let mut command = Command::new(&bwrap);
         command
             .args("--unshare-user --uid 0 --gid 0 --die-with-parent --tmpfs /".split_whitespace());
+        // Mapping parent UID 0 in the nested sandbox requires CAP_SETFCAP
+        // since Linux 5.12. Keep only this prerequisite in the fixture's user
+        // namespace; the production inner stage still verifies capability drop.
+        command.args(["--cap-add", "CAP_SETFCAP"]);
         command.args(
             "--ro-bind /usr /usr --ro-bind /etc /etc --proc /proc --dev /dev".split_whitespace(),
         );
@@ -188,4 +192,5 @@ async fn root_metadata_symlinks_cannot_reopen_approved_denials() {
         "cannot enforce sandbox deny-read path /.codex/secret because it crosses writable symlink /.codex"
     ), "{output:?}");
     assert!(output.stdout.is_empty(), "{output:?}");
+    eprintln!("root-metadata: all original attack and denial controls completed");
 }
