@@ -247,8 +247,10 @@ impl App {
             /*notice*/ Some("Test scheduled in 5s · switch apps".into()),
         );
         let tx = self.app_event_tx.clone();
+        // Anchor the delay to this request, even if the task is first polled later.
+        let timer = tokio::time::sleep(std::time::Duration::from_secs(/*secs*/ 5));
         tokio::spawn(async move {
-            tokio::time::sleep(std::time::Duration::from_secs(/*secs*/ 5)).await;
+            timer.await;
             tx.send(AppEvent::SendConfigTestNotification { generation });
         });
     }

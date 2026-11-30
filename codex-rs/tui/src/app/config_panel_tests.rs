@@ -456,3 +456,30 @@ async fn notification_test_delay_rejects_cancelled_and_rescheduled_timers() -> R
     assert!(rx.try_recv().is_err());
     Ok(())
 }
+
+#[tokio::test(start_paused = true)]
+async fn notification_test_delay_starts_when_scheduled_before_task_first_poll() -> Result<()> {
+    let (mut app, mut rx, _ops) = crate::app::tests::make_test_app_with_channels().await;
+    let scheduled_at = tokio::time::Instant::now();
+    app.schedule_config_notification_test();
+    let expected_generation = app
+        .config_notification_test_pending
+        .expect("pending preview");
+
+    // Deliberately advance before yielding to the spawned notification task.
+    // The five-second interval belongs to scheduling, not the task's first poll.
+    tokio::time::advance(std::time::Duration::from_secs(/*secs*/ 4)).await;
+    assert!(rx.try_recv().is_err());
+    tokio::time::advance(std::time::Duration::from_secs(/*secs*/ 1)).await;
+    let event = rx.recv().await.expect("scheduled preview timer");
+    assert!(matches!(
+        event,
+        AppEvent::SendConfigTestNotification { generation } if generation == expected_generation
+    ));
+    assert_eq!(
+        tokio::time::Instant::now().duration_since(scheduled_at),
+        std::time::Duration::from_secs(/*secs*/ 5)
+    );
+    assert!(rx.try_recv().is_err());
+    Ok(())
+}
