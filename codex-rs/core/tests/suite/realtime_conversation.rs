@@ -5418,7 +5418,20 @@ async fn explicit_recovery_dispatches_the_committed_handoff_on_its_receiving_tur
     let mut builder = test_codex().with_history_mode(ThreadHistoryMode::Paginated);
     let hosted_store = Arc::new(realtime_history_store::HostedClockStore::default());
     let voice_server = if hosted_clock {
-        let voice = start_websocket_server(vec![vec![vec![]], vec![vec![]]]).await;
+        // Keep the voice transport alive until the client requests closure.
+        // An automatic server EOF can otherwise satisfy the close wait before
+        // the explicit close has sealed the first session's history.
+        let voice = start_websocket_server_with_headers(
+            (0..2)
+                .map(|_| WebSocketConnectionConfig {
+                    requests: vec![vec![]],
+                    response_headers: Vec::new(),
+                    accept_delay: None,
+                    close_after_requests: false,
+                })
+                .collect(),
+        )
+        .await;
         let url = voice.uri().to_string();
         builder = builder
             .with_thread_store(hosted_store.clone())
@@ -5577,10 +5590,15 @@ async fn explicit_recovery_dispatches_the_committed_handoff_on_its_receiving_tur
             .await;
             assert_eq!(observed_at_ms, Some(realtime_history_store::FRAME_FLOOR_MS));
             resumed.submit(Op::RealtimeConversationClose).await?;
-            wait_for_event(&resumed, |msg| {
+            let closed = wait_for_event(&resumed, |msg| {
                 matches!(msg, EventMsg::RealtimeConversationClosed(_))
             })
             .await;
+            assert!(
+                matches!(closed, EventMsg::RealtimeConversationClosed(closed)
+                    if closed.reason.as_deref() == Some("requested")),
+                "the voice fixture must witness the explicit durable close, not a transport EOF",
+            );
         }
         assert_eq!(hosted_store.reads(), (1, 1));
     }

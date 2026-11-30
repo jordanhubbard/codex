@@ -592,6 +592,79 @@ fn transient_empty_preserved_file_uses_empty_file_bind_data() {
 }
 
 #[test]
+fn missing_metadata_snapshot_survives_a_competing_empty_target() {
+    for name in [".git", ".agents", ".codex", ".aws"] {
+        let workspace = TempDir::new().expect("workspace");
+        let path = workspace.path().join(name);
+        let snapshot = protected_metadata_path_snapshot(&path);
+        assert!(matches!(
+            snapshot,
+            Some(ProtectedMetadataPathSnapshot::Missing)
+        ));
+        // Another setup creates its owned target after our actual missing
+        // observation. Its cleanup runs after our arguments are constructed.
+        fs::create_dir(&path).expect("competing empty metadata target");
+        let mut args = BwrapArgs {
+            args: Vec::new(),
+            preserved_files: Vec::new(),
+            synthetic_mount_targets: Vec::new(),
+        };
+        append_read_only_subpath_args_with_snapshot(
+            &mut args,
+            &path,
+            &[workspace.path().to_path_buf()],
+            &BTreeSet::new(),
+            snapshot,
+        )
+        .expect("filesystem arguments");
+        fs::remove_dir(&path).expect("competing owner cleanup");
+        assert_empty_directory_mounted_read_only(&args.args, &path);
+        assert_eq!(synthetic_mount_target_paths(&args), vec![path.clone()]);
+        assert!(
+            !args.args.windows(3).any(|window| {
+                window
+                    == [
+                        "--ro-bind",
+                        path_to_string(&path).as_str(),
+                        path_to_string(&path).as_str(),
+                    ]
+            }),
+            "a synthetic target must not become a disappearing bind source"
+        );
+    }
+}
+
+#[test]
+fn empty_metadata_snapshot_survives_competing_owner_cleanup() {
+    for name in [".git", ".agents", ".codex", ".aws"] {
+        let workspace = TempDir::new().expect("workspace");
+        let path = workspace.path().join(name);
+        fs::create_dir(&path).expect("competing empty metadata target");
+        let snapshot = protected_metadata_path_snapshot(&path);
+        assert!(matches!(
+            snapshot,
+            Some(ProtectedMetadataPathSnapshot::Directory(_))
+        ));
+        fs::remove_dir(&path).expect("competing owner cleanup");
+        let mut args = BwrapArgs {
+            args: Vec::new(),
+            preserved_files: Vec::new(),
+            synthetic_mount_targets: Vec::new(),
+        };
+        append_read_only_subpath_args_with_snapshot(
+            &mut args,
+            &path,
+            &[workspace.path().to_path_buf()],
+            &BTreeSet::new(),
+            snapshot,
+        )
+        .expect("filesystem arguments");
+        assert_empty_directory_mounted_read_only(&args.args, &path);
+        assert_eq!(synthetic_mount_target_paths(&args), vec![path]);
+    }
+}
+
+#[test]
 fn missing_child_git_under_parent_repo_is_mounted_read_only() {
     let temp_dir = TempDir::new().expect("temp dir");
     let repo = temp_dir.path().join("repo");
