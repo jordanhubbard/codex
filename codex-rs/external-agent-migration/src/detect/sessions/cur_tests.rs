@@ -14,7 +14,9 @@ use tempfile::TempDir;
 // must not add another encoded ancestor to those original fixture shapes.
 fn cur_fixture_root() -> TempDir {
     #[cfg(unix)]
-    let parent = PathBuf::from("/tmp");
+    let parent = PathBuf::from("/tmp")
+        .canonicalize()
+        .expect("system temporary directory");
     #[cfg(windows)]
     let parent = PathBuf::from(std::env::var_os("SystemRoot").expect("Windows system directory"))
         .join("Temp");
