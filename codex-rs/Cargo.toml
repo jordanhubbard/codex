@@ -398,7 +398,9 @@ clatter = { version = "2.2.0", default-features = false, features = [
 color-eyre = "0.6.3"
 constant_time_eq = "0.3.1"
 crossbeam-channel = "0.5.15"
-crypto_box = { version = "0.9.1", features = ["seal"] }
+# Explicit private major fork: its public Scalar type follows the patched
+# curve25519-dalek 5 backend. See third_party/crypto-box/WEBMUX-PATCH.md.
+crypto_box = { version = "=1.0.0-webmux.1", path = "../third_party/crypto-box", features = ["seal"] }
 crossterm = "0.29.0"
 ctor = "0.6.3"
 deno_core_icudata = "0.78.0"
@@ -409,7 +411,7 @@ divan = "0.1.21"
 dns-lookup = "3.0.1"
 dotenvy = "0.15.7"
 dunce = "1.0.4"
-ed25519-dalek = { version = "2.2.0", features = ["pkcs8"] }
+ed25519-dalek = { version = "3.0.0", features = ["pkcs8"] }
 encoding_rs = "0.8.35"
 eventsource-stream = "0.2.3"
 file-id = "0.2.3"
@@ -694,6 +696,9 @@ inherits = "test"
 opt-level = 0
 
 [patch.crates-io]
+# Preserve x25519-dalek 2's public byte/RNG API for age, clatter and rtc-dtls
+# while using the security-patched curve backend. All upstream Rust is retained.
+x25519-dalek = { path = "../third_party/x25519-dalek" }
 # Uncomment to debug local changes.
 # ratatui = { path = "../../ratatui" }
 crossterm = { git = "https://github.com/openai-oss-forks/crossterm", rev = "37ca4a27a9424ec5dbe6451f48c339d7b45f8d63" }
