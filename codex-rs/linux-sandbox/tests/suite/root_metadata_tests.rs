@@ -192,4 +192,5 @@ async fn root_metadata_symlinks_cannot_reopen_approved_denials() {
         "cannot enforce sandbox deny-read path /.codex/secret because it crosses writable symlink /.codex"
     ), "{output:?}");
     assert!(output.stdout.is_empty(), "{output:?}");
+    eprintln!("root-metadata: all original attack and denial controls completed");
 }
