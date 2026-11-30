@@ -203,6 +203,27 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn watch_refuses_unavailable_registration() {
+        let temp_dir = TempDir::new().expect("temp dir");
+        let manager = manager_with_noop_watcher();
+        let result = manager
+            .watch(
+                ConnectionId(1),
+                FsWatchParams {
+                    watch_id: "unavailable-watch".to_string(),
+                    path: absolute_path(temp_dir.path().to_path_buf()),
+                },
+            )
+            .await;
+
+        assert!(
+            result.is_err(),
+            "an unavailable OS watch must not disable the client's polling fallback"
+        );
+        assert!(manager.state.lock().await.entries.is_empty());
+    }
+
+    #[tokio::test]
     async fn watch_uses_client_id_and_tracks_the_owner_scoped_entry() {
         let temp_dir = TempDir::new().expect("temp dir");
         let head_path = temp_dir.path().join("HEAD");
