@@ -57,8 +57,22 @@ async fn emits_deprecation_notice_for_legacy_feature_flag() -> anyhow::Result<()
 async fn emits_deprecation_notice_for_web_search_feature_flag_values() -> anyhow::Result<()> {
     skip_if_no_network!(Ok(()));
 
+    // Diagnostics only: retain the original inputs, assertions and deadlines.
+    struct IterationFinished(bool);
+    impl Drop for IterationFinished {
+        fn drop(&mut self) {
+            eprintln!(
+                "deprecation_notice881 enabled={} phase=iteration_dropped",
+                self.0
+            );
+        }
+    }
+
     for enabled in [true, false] {
+        let _iteration_finished = IterationFinished(enabled);
+        eprintln!("deprecation_notice881 enabled={enabled} phase=server_start");
         let server = start_mock_server().await;
+        eprintln!("deprecation_notice881 enabled={enabled} phase=server_ready");
 
         let mut builder = test_codex().with_config(move |config| {
             let mut entries = BTreeMap::new();
@@ -71,7 +85,9 @@ async fn emits_deprecation_notice_for_web_search_feature_flag_values() -> anyhow
                 .expect("test config should allow managed feature map updates");
         });
 
+        eprintln!("deprecation_notice881 enabled={enabled} phase=builder_start");
         let TestCodex { codex, .. } = builder.build(&server).await?;
+        eprintln!("deprecation_notice881 enabled={enabled} phase=builder_ready_notice_wait");
 
         let notice = wait_for_event_match(&codex, |event| match event {
             EventMsg::DeprecationNotice(ev)
@@ -83,6 +99,7 @@ async fn emits_deprecation_notice_for_web_search_feature_flag_values() -> anyhow
         })
         .await;
 
+        eprintln!("deprecation_notice881 enabled={enabled} phase=notice_received");
         let DeprecationNoticeEvent { summary, details } = notice;
         assert_eq!(
             summary,
@@ -95,6 +112,7 @@ async fn emits_deprecation_notice_for_web_search_feature_flag_values() -> anyhow
                 "Set `web_search` to `\"live\"`, `\"indexed\"`, `\"cached\"`, or `\"disabled\"` at the top level (or under a profile) in config.toml if you want to override it."
             ),
         );
+        eprintln!("deprecation_notice881 enabled={enabled} phase=assertions_passed_before_drop");
     }
 
     Ok(())
