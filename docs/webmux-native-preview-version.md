@@ -33,6 +33,13 @@ the named preview's catalog or package behavior. Do not override runtime
 versions/originators, copy a model cache, or replace installed binaries to obtain
 catalog parity.
 
+The lockfile records the same preview version for all 181 local packages that
+inherit the workspace version. Their dependency lists and all external package
+versions, sources and checksums remain unchanged. Bazel reads these versions
+during dependency analysis; leaving the old local versions prevents that analysis
+from completing. The upstream release workflow likewise refreshes workspace
+versions before its Bazel helper build.
+
 Before this preview can qualify, build the complete canonical package and verify
 its actual entrypoint/helpers, version, platform and file hashes. Retain the
 original source-bound `0.0.0` control and compare independently fresh profiles
